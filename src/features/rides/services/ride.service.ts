@@ -5,11 +5,23 @@ import { ApiClientError } from '@/lib/api/errors'
 export interface RideParty {
   id: string
   name: string
+  phone?: string
+  vehicle_type?: string
+  plate_number?: string
+  rating?: number
 }
 export interface RidePlace {
   lat: number
   lng: number
   address: string
+}
+export interface RideAssessment {
+  mode: string
+  trip_id: string
+  gross: number
+  fee: number
+  net: number
+  status: string
 }
 export interface RideRecord {
   id: string
@@ -21,8 +33,24 @@ export interface RideRecord {
   vehicle_type: string
   estimated_fare: number
   final_fare: number | null
+  commission_tzs?: number | null
+  driver_earnings_tzs?: number | null
+  receipt?: RideAssessment | null
+  distance_meters?: number
+  duration_seconds?: number
+  cancel_reason?: string
   created_at: string
-  events: { type: string; actor_type: string; at: string; meta?: unknown }[]
+  accepted_at?: string | null
+  started_at?: string | null
+  completed_at?: string | null
+  cancelled_at?: string | null
+  events: {
+    type: string
+    actor_id?: string | null
+    actor_type: string
+    at: string
+    meta?: Record<string, unknown> | null
+  }[]
 }
 
 export function rideDateBoundary(date: string, exclusiveEnd = false): string {

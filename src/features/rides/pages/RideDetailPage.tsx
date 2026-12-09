@@ -82,17 +82,59 @@ function RideDetail({ id }: { id: string }) {
       <StatusBadge status={ride.status} />
       <dl className="grid gap-3 rounded-xl border bg-white p-5 sm:grid-cols-2">
         {[
-          ['Passenger', `${ride.passenger.name} (${ride.passenger.id})`],
+          [
+            'Passenger',
+            `${ride.passenger.name} (${ride.passenger.id})${ride.passenger.phone ? ` · ${ride.passenger.phone}` : ''}`,
+          ],
           [
             'Driver',
-            ride.driver ? `${ride.driver.name} (${ride.driver.id})` : t('Unassigned'),
+            ride.driver
+              ? `${ride.driver.name} (${ride.driver.id})${ride.driver.plate_number ? ` · ${ride.driver.plate_number}` : ''}${ride.driver.phone ? ` · ${ride.driver.phone}` : ''}`
+              : t('Unassigned'),
           ],
           ['Pickup', ride.pickup.address],
           ['Dropoff', ride.dropoff.address],
           ['Vehicle type', ride.vehicle_type],
+          [
+            'Distance & duration',
+            ride.distance_meters
+              ? `${(ride.distance_meters / 1000).toFixed(2)} km${ride.duration_seconds ? ` · ${Math.max(1, Math.ceil(ride.duration_seconds / 60))} min` : ''}`
+              : t('Unavailable'),
+          ],
           ['Estimated fare', fare(ride.estimated_fare)],
           ['Final fare', fare(ride.final_fare)],
+          ...(typeof ride.commission_tzs === 'number'
+            ? [['Commission', fare(ride.commission_tzs)] as [string, string]]
+            : []),
+          ...(typeof ride.driver_earnings_tzs === 'number'
+            ? [['Driver earnings', fare(ride.driver_earnings_tzs)] as [string, string]]
+            : []),
+          ...(ride.receipt
+            ? [
+                [
+                  'Fee settlement',
+                  ride.receipt.status === 'wallet_debited'
+                    ? 'Posted to driver wallet'
+                    : 'Receivable — wallet collection pending',
+                ] as [string, string],
+              ]
+            : []),
+          ...(ride.cancel_reason
+            ? [['Cancellation reason', ride.cancel_reason] as [string, string]]
+            : []),
           ['Created', formatDateTime(ride.created_at)],
+          ...(ride.accepted_at
+            ? [['Accepted', formatDateTime(ride.accepted_at)] as [string, string]]
+            : []),
+          ...(ride.started_at
+            ? [['Started', formatDateTime(ride.started_at)] as [string, string]]
+            : []),
+          ...(ride.completed_at
+            ? [['Completed', formatDateTime(ride.completed_at)] as [string, string]]
+            : []),
+          ...(ride.cancelled_at
+            ? [['Cancelled', formatDateTime(ride.cancelled_at)] as [string, string]]
+            : []),
         ].map(([label, value]) => (
           <div key={label}>
             <dt className="text-sm text-muted-foreground">{t(label)}</dt>
@@ -133,9 +175,18 @@ function RideDetail({ id }: { id: string }) {
             {ride.events.map((event, index) => (
               <li key={`${event.at}:${index}`} className="py-3">
                 <strong>{event.type.replaceAll('_', ' ')}</strong>
-                <p className="text-sm">
-                  {event.actor_type} · {formatDateTime(event.at)}
+                <p className="text-sm text-muted-foreground">
+                  {event.actor_type}
+                  {event.actor_id ? ` (${event.actor_id})` : ''} ·{' '}
+                  {formatDateTime(event.at)}
                 </p>
+                {event.meta && Object.keys(event.meta).length > 0 && (
+                  <p className="mt-1 break-all text-xs text-muted-foreground">
+                    {Object.entries(event.meta)
+                      .map(([k, v]) => `${k}: ${String(v)}`)
+                      .join(' · ')}
+                  </p>
+                )}
               </li>
             ))}
           </ol>

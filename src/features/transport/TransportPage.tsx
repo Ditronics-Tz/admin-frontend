@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { apiClient } from '@/lib/api/client'
 import { request } from '@/features/operations/api'
-import { useAuthStore } from '@/stores/useAuthStore'
+import { usePermission } from '@/features/auth/hooks/usePermission'
+import { formatDateTime } from '@/lib/utils/formatters'
 
 type Settings = {
   version: number
@@ -17,18 +18,52 @@ type Assessment = {
   net: number
   status: string
 }
+type SharedSeat = {
+  id: string
+  passenger_id: string
+  status: string
+  expires: number
+  failures: number
+  created?: number
+  confirmed_at?: number
+  completed_at?: number
+}
 type Trip = {
   id: string
+  driver_id?: string
+  driver_name?: string
+  driver_rating?: number
+  vehicle?: string
+  capacity?: number
   pickup: { address: string }
   dropoff: { address: string }
   status: string
   seats: number
+  available?: number
   held: number
   confirmed: number
   price: number
   fee: number
+  fee_version?: number
+  deadline?: number
+  created?: number
+  completed?: number
+  manifest?: SharedSeat[]
+  passenger_names?: Record<string, string>
   receipt?: Assessment
   version: number
+}
+type TimelineEvent = {
+  id: number
+  version: number
+  type: string
+  actor_id?: string
+  reason?: string
+  at: number
+}
+type TripDetailResponse = {
+  trip: Trip
+  timeline: TimelineEvent[]
 }
 const errorText = (err: unknown) =>
   err instanceof Error ? err.message : 'Could not reach Rida.'
@@ -37,10 +72,14 @@ export function Fees({
   settings,
   onSave,
   admin,
+  latestSettings,
+  onReloadLatest,
 }: {
   settings: Settings
   onSave: (s: Settings) => void
   admin: boolean
+  latestSettings?: Settings
+  onReloadLatest?: () => void
 }) {
   const [enabled, setEnabled] = useState(settings.enabled)
   const [fee, setFee] = useState(settings.version ? String(settings.shared_fee) : '')
@@ -50,9 +89,12 @@ export function Fees({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [reason, setReason] = useState('')
+  const hasNewerVersion =
+    latestSettings !== undefined && latestSettings.version > settings.version
   async function submit(e: FormEvent) {
     e.preventDefault()
     setBusy(true)
+    setError('')
     try {
       const updated = await request(
         apiClient.put<Settings>('/admin/transport/settings', {
@@ -72,7 +114,18 @@ export function Fees({
   }
   return (
     <form onSubmit={submit} className="space-y-4 rounded-xl border p-5">
-      <h2 className="text-xl font-semibold">Trip fees</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-xl font-semibold">Trip fees</h2>
+        {hasNewerVersion && onReloadLatest && (
+          <button
+            type="button"
+            onClick={onReloadLatest}
+            className="rounded border border-amber-500 bg-amber-50 px-3 py-1 text-sm text-amber-900"
+          >
+            Settings updated elsewhere (v{latestSettings.version}). Load latest
+          </button>
+        )}
+      </div>
       <fieldset disabled={!admin || busy} className="grid gap-4 sm:grid-cols-2">
         <label>
           Shared fee per completed trip (TZS)
@@ -130,8 +183,10 @@ export function Fees({
 }
 
 export default function TransportPage() {
-  const admin = useAuthStore((s) => s.user?.role === 'admin')
+  const { isAdmin, readOnly } = usePermission()
+  const admin = isAdmin && !readOnly
   const [settings, setSettings] = useState<Settings>()
+  const [latestSettings, setLatestSettings] = useState<Settings>()
   const [trips, setTrips] = useState<Trip[]>([])
   const [offset, setOffset] = useState(0)
   const [assessments, setAssessments] = useState<Assessment[]>([])
@@ -140,6 +195,11 @@ export default function TransportPage() {
   const [pendingOnly, setPendingOnly] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+  const [detailId, setDetailId] = useState('')
+  const [detail, setDetail] = useState<TripDetailResponse | null>(null)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState('')
+
   useEffect(() => {
     let active = true
     let timer: ReturnType<typeof setTimeout>
@@ -166,6 +226,7 @@ export default function TransportPage() {
           ),
         ])
         if (active) {
+          setLatestSettings(s)
           setSettings((current) => current ?? s)
           setTrips(page.trips)
           setAssessments(ledger.assessments)
@@ -184,6 +245,33 @@ export default function TransportPage() {
       clearTimeout(timer)
     }
   }, [offset, assessmentOffset, pendingOnly])
+
+  async function toggleDetail(id: string) {
+    if (detailId === id) {
+      setDetailId('')
+      setDetail(null)
+      setDetailError('')
+      setDetailLoading(false)
+      return
+    }
+    setDetailId(id)
+    setDetail(null)
+    setDetailError('')
+    setDetailLoading(true)
+    try {
+      const data = await request(
+        apiClient.get<TripDetailResponse>(
+          `/admin/shared-trips/${encodeURIComponent(id)}`
+        )
+      )
+      setDetail(data)
+    } catch (err) {
+      setDetailError(errorText(err))
+    } finally {
+      setDetailLoading(false)
+    }
+  }
+
   const [cancelId, setCancelId] = useState('')
   const [reason, setReason] = useState('')
   const [cancelling, setCancelling] = useState(false)
@@ -192,7 +280,7 @@ export default function TransportPage() {
     setCancelling(true)
     try {
       await request(
-        apiClient.post('/admin/shared-trips/' + cancelId + '/cancel', {
+        apiClient.post(`/admin/shared-trips/${encodeURIComponent(cancelId)}/cancel`, {
           reason: reason.trim(),
         })
       )
@@ -201,6 +289,9 @@ export default function TransportPage() {
           t.id === cancelId ? { ...t, status: 'cancelled', confirmed: 0, held: 0 } : t
         )
       )
+      if (detailId === cancelId) {
+        setDetailId('')
+      }
       setCancelId('')
       setReason('')
       setNotice('Shared trip cancelled. Passenger seats have been released.')
@@ -220,8 +311,16 @@ export default function TransportPage() {
           key={settings.version}
           admin={admin}
           settings={settings}
+          latestSettings={latestSettings}
+          onReloadLatest={() => {
+            if (latestSettings) {
+              setSettings(latestSettings)
+              setNotice(`Loaded latest trip settings (v${latestSettings.version}).`)
+            }
+          }}
           onSave={(s) => {
             setSettings(s)
+            setLatestSettings(s)
             setNotice('Trip settings saved.')
           }}
         />
@@ -276,10 +375,27 @@ export default function TransportPage() {
         {!settings && !error && <p>Loading trips…</p>}
         {settings && !trips.length && <p>No trips on this page.</p>}
         {trips.map((t) => (
-          <article key={t.id} className="rounded-xl border p-4">
-            <h3 className="font-semibold">
-              {t.pickup.address} → {t.dropoff.address}
-            </h3>
+          <article key={t.id} className="space-y-2 rounded-xl border p-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="font-semibold">
+                  {t.pickup.address} → {t.dropoff.address}
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  {t.id}
+                  {t.driver_name ? ` · Driver: ${t.driver_name}` : ''}
+                  {t.vehicle ? ` · ${t.vehicle}` : ''}
+                  {t.capacity ? ` (capacity ${t.capacity})` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="rounded border px-3 py-1 text-sm"
+                onClick={() => void toggleDetail(t.id)}
+              >
+                {detailId === t.id ? 'Hide details' : 'View details'}
+              </button>
+            </div>
             <p>
               {t.status} · {t.held} held · {t.confirmed} verified · {t.seats} seats
               offered
@@ -294,8 +410,74 @@ export default function TransportPage() {
                     ? ' receivable — collection pending'
                     : ' settlement unavailable')}
             </p>
+            {detailId === t.id && (
+              <div className="mt-3 space-y-3 rounded-lg border bg-muted/20 p-3 text-sm">
+                {detailLoading && <p>Loading trip details…</p>}
+                {detailError && <p role="alert">{detailError}</p>}
+                {!detailLoading && detail && detail.trip.id === t.id && (
+                  <>
+                    <div className="grid gap-1 sm:grid-cols-2">
+                      {detail.trip.deadline && (
+                        <p>
+                          Departure deadline:{' '}
+                          {formatDateTime(new Date(detail.trip.deadline * 1000).toISOString())}
+                        </p>
+                      )}
+                      {detail.trip.created && (
+                        <p>
+                          Published:{' '}
+                          {formatDateTime(new Date(detail.trip.created * 1000).toISOString())}
+                        </p>
+                      )}
+                      {detail.trip.completed && (
+                        <p>
+                          Completed:{' '}
+                          {formatDateTime(new Date(detail.trip.completed * 1000).toISOString())}
+                        </p>
+                      )}
+                      {detail.trip.fee_version !== undefined && (
+                        <p>Fee version: v{detail.trip.fee_version}</p>
+                      )}
+                    </div>
+                    <div>
+                      <h4 className="font-semibold">Seat manifest</h4>
+                      {detail.trip.manifest && detail.trip.manifest.length > 0 ? (
+                        <ul className="mt-1 space-y-1">
+                          {detail.trip.manifest.map((seat) => (
+                            <li key={seat.id}>
+                              {detail.trip.passenger_names?.[seat.id] || seat.passenger_id} ·{' '}
+                              {seat.status}
+                              {seat.failures > 0 ? ` · ${seat.failures} failed PIN tries` : ''}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-muted-foreground">No seat bookings recorded.</p>
+                      )}
+                    </div>
+                    <div>
+                      <h4 className="font-semibold">Event timeline</h4>
+                      {detail.timeline.length > 0 ? (
+                        <ol className="mt-1 space-y-1">
+                          {detail.timeline.map((ev) => (
+                            <li key={ev.id}>
+                              <strong>{ev.type}</strong> ·{' '}
+                              {formatDateTime(new Date(ev.at * 1000).toISOString())}
+                              {ev.actor_id ? ` · actor ${ev.actor_id}` : ''}
+                              {ev.reason ? ` · "${ev.reason}"` : ''}
+                            </li>
+                          ))}
+                        </ol>
+                      ) : (
+                        <p className="text-muted-foreground">No events recorded.</p>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
             {admin &&
-              t.status === 'waiting' &&
+              (t.status === 'waiting' || t.status === 'in_progress') &&
               (cancelId === t.id ? (
                 <div className="mt-3 space-y-2">
                   <label>

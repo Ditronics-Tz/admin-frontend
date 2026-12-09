@@ -64,6 +64,13 @@ export default function RidesPage() {
             {t(field[0].toUpperCase() + field.slice(1))}
             <Input
               type={['from', 'to'].includes(field) ? 'date' : 'text'}
+              placeholder={
+                field === 'passenger'
+                  ? 'Passenger UUID'
+                  : field === 'driver'
+                    ? 'Driver UUID'
+                    : undefined
+              }
               value={filters[field]}
               onChange={(event) => change(field, event.target.value)}
             />

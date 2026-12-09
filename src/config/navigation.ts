@@ -180,6 +180,14 @@ export function getBreadcrumbsForPath(
     ]
   }
 
+  if (pathname.startsWith('/rides/')) {
+    return [
+      { label: 'Operations' },
+      { label: 'Rides', path: ROUTES.RIDES },
+      { label: 'Ride Details' },
+    ]
+  }
+
   if (pathname.startsWith('/drivers/')) {
     return [
       { label: 'Operations' },
